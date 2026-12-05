@@ -1,0 +1,15 @@
+# Atlas v2 — cache and ingestion upgrade (0.3.0)
+
+Merge this patch into the existing atlas-rag folder after the PostgreSQL and retrieval patches. Stop the server first. Keep the original v1 backup. Use the existing PowerShell session with DATABASE_URL, GEMINI_API_KEY, EMBEDDING_MODEL, GENERATION_MODEL, and REDIS_URL. The only new dependency is redis; reinstall requirements if needed. Start with one Uvicorn process, no --reload and no multiple workers. Database initialization adds ingestion_jobs and two indexes, without dropping any existing tables.
+
+## Live validation
+1. GET /api/health should include `cache: redis-configured`, `ingestion_worker: true`, and the PostgreSQL retrieval engine. This reports configuration, not a Redis ping.
+2. In the existing workspace, submit exactly the same supported question twice with the same strategy and Top K within five minutes. The first normally shows Cache miss; the second should show Redis cache HIT, with the same answer/citations. Both are recorded in history. Unsupported answers are not cached.
+3. In Documents, upload a different sample document (e.g. travel-policy.md). The UI queues the file and polls job status while on the Documents page. It should eventually show COMPLETED and a new indexed document. Ask a relevant question, and check citations.
+4. In Neon SQL Editor: `SELECT name,status,attempts,document_id FROM ingestion_jobs ORDER BY created DESC;` Do not query raw payloads.
+5. Re-ask the earlier question after adding/removing a document: it should miss the response cache because the document-set version has changed.
+
+## Design / limitations
+- Redis stores query embeddings for one hour and supported responses (including citation excerpts) for five minutes. Keys hash the database namespace, user/workspace, model/configuration, query, and, for responses, the current document IDs. Old response keys become unreachable through the application after document changes, but remain in Redis until expiration. Only use non-sensitive test data for now; production needs cache purge/retention controls. Redis failure falls back to normal retrieval; errors aren't cached. Response cache is not a semantic cache.
+- PostgreSQL stores the durable ingestion queue and temporary original file bytes. Jobs are processed by a single in-process background thread, using a 20-minute lease and up to three attempts on transient errors. Terminal jobs clear the payload. An interrupted job can be recovered after its lease expires and the server restarts. No separate Redis queue service is required. This deliberately avoids continuous idle polling in the single-process development setup. Multi-instance deployment requires a separate worker/wakeup architecture and load testing. The original synchronous upload API remains available for compatibility.
+- Local regression suite includes SQLite and mocked Redis/SQL tests. Actual Neon/Upstash integration, model quotas, browser UX, production load, and process-crash behavior need live validation. No external database credentials are included.

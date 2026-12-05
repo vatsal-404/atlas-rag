@@ -1,0 +1,10 @@
+fastapi==0.128.2
+uvicorn==0.48.0
+pypdf==5.9.0
+httpx==0.28.1
+python-multipart==0.0.29
+
+psycopg[binary]==3.3.9
+pgvector==0.5.1
+
+redis==8.2.0
