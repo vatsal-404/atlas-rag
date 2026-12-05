@@ -51,6 +51,8 @@ class Provider:
         self.mode=self.embedding if self.key else 'local-lexical-v1'
     def call(self, model, method, payload):
         if not re.fullmatch(r'[a-zA-Z0-9_.-]+',model): raise ValueError('Invalid model name.')
+        from . import limits
+        limits.ai_budget(method, payload)
         with httpx.Client(timeout=45) as client:
             r=client.post(f'https://generativelanguage.googleapis.com/v1beta/models/{model}:{method}',headers={'x-goog-api-key':self.key},json=payload)
             r.raise_for_status(); return r.json()

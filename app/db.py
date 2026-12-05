@@ -37,6 +37,8 @@ def db():
     finally: conn.close()
 
 SCHEMA = '''
+CREATE TABLE IF NOT EXISTS usage_limits(scope TEXT NOT NULL,subject TEXT NOT NULL,window_id BIGINT NOT NULL,used INTEGER NOT NULL,expires BIGINT NOT NULL,PRIMARY KEY(scope,subject,window_id));
+CREATE INDEX IF NOT EXISTS usage_limits_expires ON usage_limits(expires);
 CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,email TEXT UNIQUE NOT NULL,password TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,user_id TEXT REFERENCES users(id) ON DELETE CASCADE,expires BIGINT NOT NULL);
 CREATE TABLE IF NOT EXISTS workspaces(id TEXT PRIMARY KEY,owner TEXT REFERENCES users(id),name TEXT NOT NULL);

@@ -50,6 +50,7 @@ def process(job):
     try: chunks=rag.extract(job['name'],bytes(job['payload']))
     except Exception: fail(job,'Unable to extract document text. Check format and OCR.',False); return
     try: vectors=p.embed([t for _,t in chunks])
+    except HTTPException as e: fail(job,'AI usage budget exhausted or protection unavailable; upload again later.',False); return
     except Exception: fail(job,'AI provider failed; check quota, key and model.',True); return
     try:
         with db.db() as c:

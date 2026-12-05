@@ -4,10 +4,11 @@ from pathlib import Path
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Header
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from . import db, rag, retrieval, cache, jobs, rerank, security
+from . import db, rag, retrieval, cache, jobs, rerank, security, limits
 
 @asynccontextmanager
 async def lifespan(app):
+    limits.validate()
     db.init()
     worker=jobs.start() if os.getenv('ATLAS_WORKER','1')!='0' else None
     try: yield
@@ -38,8 +39,9 @@ class Evaluation(BaseModel):
 def user(authorization:str=Header(default='')):
     if not authorization.startswith('Bearer '): raise HTTPException(401,'Sign in first.')
     with db.db() as c:
-        row=c.execute('SELECT user_id FROM sessions WHERE token=? AND expires>?',(db.token_hash(authorization[7:]),int(time.time()))).fetchone()
+        row=c.execute('SELECT sessions.user_id, users.email FROM sessions JOIN users ON users.id=sessions.user_id WHERE token=? AND expires>?',(db.token_hash(authorization[7:]),int(time.time()))).fetchone()
     if not row: raise HTTPException(401,'Session expired.')
+    if limits.protected() and not limits.allowed(row['email']): raise HTTPException(403,'Account is not approved for this deployment.')
     return row['user_id']
 def access(c,w,u,allowed=None,lock=False): return security.require(c,w,u,allowed,lock)
 def find_sources(c,w,p,question,vector,k,strategy):
@@ -53,9 +55,10 @@ def finish_ranking(p,question,sources,k,strategy):
 def provider_error(): return HTTPException(502,'AI provider failed. Check API key, model availability, quota and network; no partial document was stored.')
 
 @app.get('/api/health')
-def health(): return {'status':'ok','database':db.backend(),'mode':rag.Provider().mode,'generation':'gemini' if rag.Provider().key else 'extractive-demo','retrieval_engine':retrieval.engine(rag.Provider()),'cache':'redis-configured' if cache.enabled() else 'disabled','ingestion_worker':os.getenv('ATLAS_WORKER','1')!='0','reranker':rerank.VERSION if rag.Provider().key else 'disabled-local','authorization':'workspace-rbac-v1','audit_log':True}
+def health(): return {'status':'ok','database':db.backend(),'mode':rag.Provider().mode,'generation':'gemini' if rag.Provider().key else 'extractive-demo','retrieval_engine':retrieval.engine(rag.Provider()),'cache':'redis-configured' if cache.enabled() else 'disabled','ingestion_worker':os.getenv('ATLAS_WORKER','1')!='0','reranker':rerank.VERSION if rag.Provider().key else 'disabled-local','authorization':'workspace-rbac-v1','audit_log':True,'protected_mode':limits.protected(),'public_registration':not limits.protected(),'usage_limits':limits.protected()}
 @app.post('/api/register',status_code=201)
 def register(a:Auth):
+    if limits.protected(): raise HTTPException(403,'Registration is closed. Contact the administrator.')
     email=a.email.strip().lower()
     if '@' not in email or '.' not in email.split('@')[-1]: raise HTTPException(422,'Enter a valid email.')
     u=db.uid()
@@ -68,6 +71,10 @@ def register(a:Auth):
     return {'token':token}
 @app.post('/api/login')
 def login(a:Auth):
+    if limits.protected():
+        limits.consume('login-global','global',60,30)
+        if not limits.allowed(a.email): raise HTTPException(401,'Invalid credentials.')
+        limits.consume('login-account',a.email.strip().lower(),60,5)
     with db.db() as c:
         row=c.execute('SELECT * FROM users WHERE email=?',(a.email.strip().lower(),)).fetchone()
         if not row or not db.check_password(a.password,row['password']): raise HTTPException(401,'Invalid credentials.')
@@ -81,6 +88,7 @@ def workspaces(u=Depends(user)):
     with db.db() as c: return [dict(r) for r in c.execute("SELECT w.id,w.name,CASE WHEN w.owner=? THEN 'owner' ELSE m.role END AS role FROM workspaces w LEFT JOIN workspace_members m ON w.id=m.workspace AND m.user_id=? WHERE w.owner=? OR m.user_id=? ORDER BY w.name",(u,u,u,u))]
 @app.post('/api/workspaces',status_code=201)
 def create_workspace(a:Workspace,u=Depends(user)):
+    limits.consume('workspace',u,86400,5)
     w=db.uid()
     with db.db() as c:
         c.execute('INSERT INTO workspaces VALUES(?,?,?)',(w,u,a.name.strip() or 'Untitled')); security.audit(c,w,u,'workspace.created',w)
@@ -123,6 +131,7 @@ def documents(w:str,u=Depends(user)):
 @app.post('/api/workspaces/{w}/documents',status_code=201)
 def upload(w:str,file:UploadFile=File(...),u=Depends(user)):
     with db.db() as c: access(c,w,u,security.WRITE)
+    limits.consume('upload',u,86400,5)
     name=Path((file.filename or 'document').replace('\\','/')).name[:255]
     data=file.file.read(10*1024*1024+1)
     if len(data)>10*1024*1024: raise HTTPException(413,'File limit: 10 MB.')
@@ -133,6 +142,7 @@ def upload(w:str,file:UploadFile=File(...),u=Depends(user)):
     try: chunks=rag.extract(name,data)
     except Exception as e: raise HTTPException(422,str(e) if isinstance(e,ValueError) else 'Unable to parse document.')
     try: vectors=p.embed([t for _,t in chunks])
+    except HTTPException: raise
     except Exception: raise provider_error()
     doc=db.uid()
     try:
@@ -146,6 +156,7 @@ def upload(w:str,file:UploadFile=File(...),u=Depends(user)):
 @app.post('/api/workspaces/{w}/ingestion-jobs',status_code=202)
 def enqueue_upload(w:str,file:UploadFile=File(...),u=Depends(user)):
     with db.db() as c: access(c,w,u,security.WRITE)
+    limits.consume('upload',u,86400,5)
     name=Path((file.filename or 'document').replace(chr(92),'/')).name[:255]
     if Path(name).suffix.lower() not in ('.pdf','.txt','.md'): raise HTTPException(422,'Use PDF, TXT or Markdown.')
     data=file.file.read(10*1024*1024+1)
@@ -170,6 +181,7 @@ def delete(w:str,doc:str,u=Depends(user)):
     return {'ok':True}
 @app.post('/api/workspaces/{w}/ask')
 def ask(w:str,q:Question,u=Depends(user)):
+    limits.consume('ask',u,60,limits.config_int('ATLAS_ASK_PER_MINUTE',6))
     start=time.perf_counter(); p=rag.Provider()
     with db.db() as c:
         access(c,w,u); ready=retrieval.has_chunks(c,w,p.mode); rev=cache.revision(c,w)
@@ -180,12 +192,14 @@ def ask(w:str,q:Question,u=Depends(user)):
     if not hit:
         try:
             vector=cache.embedding(p,w,u,q.question) if ready and q.strategy!='lexical' else [0.0]*(768 if p.key else 256)
+        except HTTPException: raise
         except Exception: raise provider_error()
         with db.db() as c:
             access(c,w,u)
             sources=find_sources(c,w,p,q.question,vector,q.k,q.strategy) if ready else []
         sources,rank_status=finish_ranking(p,q.question,sources,q.k,q.strategy)
         try: answer,supported,cited=p.answer(q.question,sources)
+        except HTTPException: raise
         except Exception: raise provider_error()
         result={'answer':answer,'supported':supported,'citations':[{'number':i,'document':x['name'],'document_id':x['document_id'],'page':x['page'],'excerpt':x['text'],'rrf_score':x['score']} for i,x in enumerate(sources,1) if i in cited],'retrieved':len(sources),'mode':p.mode,'retrieval_engine':retrieval.engine(p),'rerank_status':rank_status}
     latency=round((time.perf_counter()-start)*1000)
@@ -210,10 +224,12 @@ def stats(w:str,u=Depends(user)):
         return {'documents':d,'chunks':ch,'queries':h['queries'],'avg_latency_ms':round(h['avg_latency'] or 0),'supported_rate':round(float(h['supported_rate'] or 0),3)}
 @app.post('/api/workspaces/{w}/evaluate')
 def evaluate(w:str,e:Evaluation,u=Depends(user)):
+    limits.consume('evaluate',u,86400,2)
     p=rag.Provider()
     with db.db() as c: access(c,w,u); ready=retrieval.has_chunks(c,w,p.mode)
     if not ready: raise HTTPException(409,'Upload matching-mode documents before evaluation.')
     try: vectors=p.embed([x.question for x in e.cases],query=True)
+    except HTTPException: raise
     except Exception: raise provider_error()
     results={}
     for strategy in ('lexical','vector','hybrid')+ (('reranked',) if e.include_reranked else ()):
