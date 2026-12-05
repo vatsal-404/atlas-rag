@@ -1,10 +1,25 @@
 # Atlas RAG
 
-**Enterprise-inspired knowledge intelligence platform**
+![CI](https://github.com/vatsal-404/atlas-rag/actions/workflows/test.yml/badge.svg)
+![Deployment](https://img.shields.io/badge/Deployment-Render-success)
+![Frontend](https://img.shields.io/badge/Frontend-React%20%2B%20TypeScript-blue)
+![Backend](https://img.shields.io/badge/Backend-FastAPI-009688)
+![Database](https://img.shields.io/badge/Database-PostgreSQL-336791)
+![AI](https://img.shields.io/badge/AI-Gemini-orange)
+![Tests](https://img.shields.io/badge/Tests-42%20Passed-brightgreen)
 
-Atlas turns a private collection of policy documents into a searchable knowledge base. It retrieves relevant evidence, answers questions with source citations, and provides tools for evaluating retrieval, monitoring ingestion, and managing workspace access.
+**Enterprise Knowledge Intelligence Platform**
 
-> Portfolio project, v0.6. Demonstrated locally with cloud-hosted PostgreSQL, Redis and Gemini. Not a production-certified service or a publicly deployed demo.
+Atlas is a cloud-deployed Retrieval-Augmented Generation (RAG) platform that transforms private documents into an intelligent, searchable knowledge base using hybrid retrieval, AI-powered reranking, and evidence-grounded generation with source citations.
+
+## Live Deployment
+
+- **Live Application:** [Launch Atlas RAG](https://atlas-rag-mr9e.onrender.com/next/)
+- **API Documentation:** [Swagger UI](https://atlas-rag-mr9e.onrender.com/docs)
+- **System Health:** [Health Endpoint](https://atlas-rag-mr9e.onrender.com/api/health)
+
+> Access is restricted to authorized accounts to protect application data and AI resource quotas. A live demonstration is available upon request. The application is hosted on Render's free tier and may experience cold starts.
+
 
 ## Features
 
