@@ -6,8 +6,8 @@ jobs:
   backend:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - run: python -m pip install -r requirements-dev.txt
@@ -15,8 +15,8 @@ jobs:
   frontend-and-container:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
           cache: npm
@@ -28,6 +28,7 @@ jobs:
         run: |
           docker run -d --name atlas-ci -p 127.0.0.1:8000:8000 atlas-rag:ci
           trap 'docker logs atlas-ci; docker rm -f atlas-ci' EXIT
-          curl --fail --retry 20 --retry-delay 2 --retry-connrefused http://127.0.0.1:8000/api/health
+          curl --fail --retry 20 --retry-delay 2 --retry-all-errors --connect-timeout 3 --max-time 10 http://127.0.0.1:8000/api/health
           curl --fail http://127.0.0.1:8000/next/ -o /tmp/atlas-index.html
           grep -q '/next/assets/' /tmp/atlas-index.html
+
